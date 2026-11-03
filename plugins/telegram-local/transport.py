@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from onboarding import AUTH_INSTRUCTIONS
 from telethon import TelegramClient, functions, types, utils
+from telethon.errors import RPCError, UnauthorizedError
 from telethon.sessions import StringSession
 
 
@@ -23,9 +24,7 @@ def client_options():
 def make_client(state):
     credentials = state.get("credentials")
     if not credentials or not state.get("session"):
-        raise RuntimeError(
-            AUTH_INSTRUCTIONS
-        )
+        raise RuntimeError(AUTH_INSTRUCTIONS)
     return TelegramClient(
         StringSession(state["session"]),
         credentials["api_id"],
@@ -162,13 +161,36 @@ class Transport:
             "accepted_by_telegram": True,
         }
 
-    async def read(self, chat, cutoff, limit, before_id):
+    async def search(self, chat, query, limit, before_id):
+        try:
+            return await self.read(
+                chat, 0, limit, before_id, include_outgoing=True, query=query
+            )
+        except UnauthorizedError:
+            raise
+        except RPCError:
+            raise RuntimeError("Поиск в этом чате не завершён.") from None
+
+    async def read(
+        self, chat, cutoff, limit, before_id, include_outgoing=False, query=""
+    ):
         rows, cursor, exhausted = [], before_id, False
         for _ in range(20):
-            result = await self.client(
-                functions.messages.SearchRequest(
+            if include_outgoing and not query:
+                request = functions.messages.GetHistoryRequest(
                     peer=input_peer(chat),
-                    q="",
+                    offset_id=cursor,
+                    offset_date=None,
+                    add_offset=0,
+                    limit=100,
+                    max_id=0,
+                    min_id=0,
+                    hash=0,
+                )
+            else:
+                request = functions.messages.SearchRequest(
+                    peer=input_peer(chat),
+                    q=query,
                     filter=types.InputMessagesFilterEmpty(),
                     min_date=datetime.fromtimestamp(cutoff, UTC),
                     max_date=None,
@@ -179,11 +201,16 @@ class Transport:
                     min_id=0,
                     hash=0,
                 )
-            )
+            result = await self.client(request)
             messages = [m for m in result.messages if isinstance(m, types.Message)]
             for message in messages:
                 date = int(message.date.timestamp())
-                if date < cutoff or message.out:
+                if (
+                    date < cutoff
+                    or (message.out and not include_outgoing)
+                    or (before_id and message.id >= before_id)
+                    or utils.get_peer_id(message.peer_id) != chat["chat_id"]
+                ):
                     continue
                 rows.append(
                     {
@@ -191,7 +218,7 @@ class Transport:
                         "date": date,
                         "text": message.message or "",
                         "sender_id": message.sender_id,
-                        "outgoing": False,
+                        "outgoing": bool(message.out),
                         "has_attachment": bool(message.media),
                     }
                 )

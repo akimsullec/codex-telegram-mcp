@@ -12,7 +12,7 @@ Connect Codex to Telegram on Windows: send messages and local files from your pe
 2. Read incoming messages in approved private dialogs and groups on request, or set up a Codex task to check them periodically.
 3. Bind a contact to a stable Telegram ID and one or more aliases.
 4. Keep account credentials and session data encrypted with Windows user-scoped DPAPI.
-5. Expose eight local stdio MCP tools for Codex and compatible clients.
+5. Expose ten local stdio MCP tools for Codex and compatible clients.
 6. Analyze chat messages with Codex and extract information such as decisions, tasks, dates and contacts.
 7. Find relevant messages among those Codex is permitted to retrieve. Access to older history requires separate permission.
 8. Set up automatic replies through Codex, with explicitly authorized chats, reply rules and a schedule.
@@ -55,7 +55,7 @@ Set-Location codex-telegram-mcp
 
 Then run `plugins/telegram-local/connect-telegram.ps1` to sign in locally. If needed, restart Codex and return to the same chat to load the tools. Follow the complete [step-by-step installation guide](docs/INSTALL.md) or [Russian setup guide](docs/INSTALL.ru.md).
 
-No account settings are shipped. Each installation starts without an account, allowed chats or upload directories. Credentials, session and allowlist are stored in Windows user-scoped DPAPI under `%LOCALAPPDATA%\Codex\TelegramLocal\data`; the isolated runtime is stored alongside it. The plugin source and generated personal marketplace live in the user's Codex profile, outside the project. None of these personal files is part of the public repository. Updates are manual and accept only a published GitHub Release containing the versioned ZIP and its SHA-256 checksum. Run `update.ps1 -Version v0.2.5` from the checkout after reviewing that release. Until a Release with both assets exists, the updater refuses to install anything. Release archives and checksums are created by the included GitHub Actions workflow from matching `vX.Y.Z` tags.
+No account settings are shipped. Each installation starts without an account, allowed chats or upload directories. Credentials, session and allowlist are stored in Windows user-scoped DPAPI under `%LOCALAPPDATA%\Codex\TelegramLocal\data`; the isolated runtime is stored alongside it. The plugin source and generated personal marketplace live in the user's Codex profile, outside the project. None of these personal files is part of the public repository. Updates are manual and accept only a published GitHub Release containing the versioned ZIP and its SHA-256 checksum. Run `update.ps1 -Version v0.3.0` from the checkout after reviewing that release. Until a Release with both assets exists, the updater refuses to install anything. Release archives and checksums are created by the included GitHub Actions workflow from matching `vX.Y.Z` tags.
 
 ## MCP tools
 
@@ -64,11 +64,19 @@ No account settings are shipped. Each installation starts without an account, al
 - `allow_chat` / `revoke_chat`: grant or remove access to one exact chat; revocation removes all its aliases.
 - `send_text` / `send_file`: send on the owner's instruction, with a UUID request ID.
 - `read_new`: read incoming messages from the first full second after the chat was allowed.
-- `read_history`: read older incoming messages only after separate local opt-in.
+- `read_history`: browse incoming and outgoing history in one allowed chat after explicit history consent.
+- `set_history_access`: enable history after a separate confirmation in Codex, or disable it. Permission persists until disabled; history remains off by default.
+- `search_history`: search text in incoming and outgoing history across all allowed chats, with per-chat message pages and bounded chat pages. It uses Telegram text search, not semantic search.
+
+## Search old messages
+
+Ask Codex: “Find messages about the contract in all approved chats.” If history is disabled, Codex first asks for permission to access incoming and outgoing history in all approved chats until you disable it. Confirm in the chat; no PowerShell command or API credentials are needed. You can later say “Disable access to old history.” Enabling access does not start a search automatically.
+
+Search results include the chat, message ID, date, sender, direction and text. Codex can then browse the selected chat with `read_history`. It must follow continuation pages and report inaccessible chats or incomplete results. Messages are not marked as read and attachments are not downloaded.
 
 ## Current limits
 
-- Version 0.2.5; Windows only. This is an independent project, not an official OpenAI or Telegram product.
+- Version 0.3.0; Windows only. This is an independent project, not an official OpenAI or Telegram product.
 - No built-in background polling, automatic-reply worker, notifications or automatic attachment downloads. Periodic checks and reply workflows must be configured separately in Codex.
 - Maximum outgoing file size: 100 MiB. Maximum text: 4096 UTF-16 units; captions: 1024.
 - Repeated reads can return the same messages; this is a date boundary, not an unread-message queue. No Telegram read receipts are sent.

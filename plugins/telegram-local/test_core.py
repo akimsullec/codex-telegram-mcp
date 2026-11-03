@@ -27,7 +27,7 @@ class FakeTransport:
         self.calls.append(("file", chat["chat_id"]))
         return {"message_id": 13, "chat_id": chat["chat_id"]}
 
-    async def read(self, chat, cutoff, limit, before_id):
+    async def read(self, chat, cutoff, limit, before_id, include_outgoing=False):
         self.calls.append(("read", cutoff, limit, before_id))
         return self.rows
 

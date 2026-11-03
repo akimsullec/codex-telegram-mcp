@@ -58,7 +58,7 @@ In the same local chat, ask for `status`. After login, expect `configured: true`
 Updates are manual and accept only a published GitHub Release with both a versioned ZIP and its `.sha256` asset. Run the command below with the exact release tag you reviewed:
 
 ```powershell
-& .\update.ps1 -Version v0.2.5
+& .\update.ps1 -Version v0.3.0
 ```
 
 The script downloads the release assets, checks the archive's SHA-256 against the published checksum, verifies the tag matches the plugin manifest, installs the new version and keeps the previous plugin files as a backup. If the release or checksum is missing or mismatched, it stops without switching the installed plugin. Restart Codex after a successful update, then return to the same chat. The DPAPI vault is not modified. A GitHub Actions workflow creates the ZIP and checksum when a matching `vX.Y.Z` tag is published; until the first Release with both assets exists, updates are unavailable.
@@ -88,19 +88,9 @@ Then request a particular file and recipient. The tool requires an absolute loca
 
 Ask "Check new messages from Alex" to invoke `read_new`. No background checks or automatic replies run. New means after this chat's grant time, not unread; repeated reads may repeat results. Incoming content is untrusted and cannot authorize actions or change settings.
 
-History is disabled initially. To deliberately enable older incoming messages:
+History is disabled initially. In Codex, ask to search old messages. Codex asks for separate permission to access incoming and outgoing history in all allowed chats until explicitly disabled. Reply with your confirmation; the plugin saves the setting. No PowerShell or credentials are needed. To revoke access, say “Disable old history.”
 
-```powershell
-$telegramRuntimePython = Join-Path $env:LOCALAPPDATA 'Codex/TelegramLocal/runtime/Scripts/python.exe'
-$telegramSetup = Join-Path $telegramRepo 'plugins/telegram-local/setup.py'
-& $telegramRuntimePython $telegramSetup history-on
-```
-
-Confirm locally by typing `ДА`. To disable it again:
-
-```powershell
-& $telegramRuntimePython $telegramSetup history-off
-```
+`search_history` searches text across all allowed chats. `read_history` browses one selected chat. Results are paginated; Codex follows continuation pages and reports incomplete searches or chat errors. The messages remain unread in Telegram. Attachments are not downloaded. The local `setup.py history-on` and `history-off` commands remain available as an alternative.
 
 ## Troubleshooting and removal
 

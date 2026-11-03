@@ -138,27 +138,131 @@ class TelegramService:
         self.save(self.state)
         return dict(result, deduplicated=False)
 
+    def set_history_access(self, enabled, confirmed=False):
+        if type(enabled) is not bool or type(confirmed) is not bool:
+            raise ValueError("enabled и confirmed должны быть boolean.")
+        if enabled and not confirmed:
+            raise PermissionError(
+                "Сначала получите явное подтверждение владельца в чате Codex."
+            )
+        self.state["history_enabled"] = enabled
+        self.save(self.state)
+        return {
+            "history_enabled": enabled,
+            "scope": "allowed_chats_incoming_and_outgoing",
+            "expires": "until_disabled",
+        }
+
+    def require_history(self):
+        if self.state["history_enabled"] is not True:
+            raise PermissionError(
+                "Старая история выключена. Спросите владельца: разрешить доступ к старой истории всех разрешённых чатов, включая входящие и исходящие, до явного отключения? После подтверждения вызовите set_history_access."
+            )
+
+    async def search_history(
+        self, query, limit_per_chat=20, before_ids=None, chat_offset=0
+    ):
+        self.require_history()
+        if not isinstance(query, str) or not query.strip() or len(query) > 500:
+            raise ValueError("query: непустой текст длиной до 500 символов.")
+        if (
+            type(limit_per_chat) is not int
+            or not 1 <= limit_per_chat <= 50
+            or type(chat_offset) is not int
+            or chat_offset < 0
+        ):
+            raise ValueError(
+                "limit_per_chat: 1–50; chat_offset: неотрицательное целое."
+            )
+        chats = sorted(
+            {c["chat_id"]: c for c in self.state["chats"].values()}.values(),
+            key=lambda c: c["chat_id"],
+        )
+        allowed_ids = {str(c["chat_id"]) for c in chats}
+        cursors = {} if before_ids is None else before_ids
+        if not isinstance(cursors, dict) or any(
+            k not in allowed_ids or type(v) is not int or v < 0
+            for k, v in cursors.items()
+        ):
+            raise ValueError(
+                "before_ids: ID разрешённого чата → неотрицательный ID сообщения."
+            )
+        pages = []
+        # Bounded output. More than 20 allowed chats require another chat page.
+        selected = chats[chat_offset : chat_offset + 20]
+        for chat in selected:
+            before = cursors.get(str(chat["chat_id"]), 0)
+            try:
+                rows = await self.transport.search(
+                    chat, query.strip(), limit_per_chat + 1, before
+                )
+            except (OSError, RuntimeError):
+                pages.append(
+                    {
+                        "chat_id": chat["chat_id"],
+                        "chat": chat["alias"],
+                        "error": "search_failed",
+                        "messages": [],
+                    }
+                )
+                continue
+            rows = sorted(
+                {r["id"]: r for r in rows if not before or r["id"] < before}.values(),
+                key=lambda r: r["id"],
+                reverse=True,
+            )
+            page = rows[:limit_per_chat]
+            pages.append(
+                {
+                    "chat_id": chat["chat_id"],
+                    "chat": chat["alias"],
+                    "title": chat["title"],
+                    "messages": page,
+                    "next_before_id": page[-1]["id"]
+                    if len(rows) > limit_per_chat
+                    else None,
+                }
+            )
+        return {
+            "query": query.strip(),
+            "chats": pages,
+            "next_chat_offset": chat_offset + len(selected)
+            if chat_offset + len(selected) < len(chats)
+            else None,
+            "total_allowed_chats": len(chats),
+            "marks_as_read": False,
+            "search_semantics": "Telegram server-side text search; results newest first within each chat",
+        }
+
     async def read(self, alias, limit=50, before_id=0, history=False):
         chat = self.allowed(alias)
         if not 1 <= limit <= 100 or before_id < 0:
             raise ValueError("limit: 1–100; before_id: неотрицательный ID.")
-        if history and self.state["history_enabled"] is not True:
-            raise PermissionError(
-                "Чтение старой истории выключено. Включается пользователем в локальной настройке."
-            )
+        if history:
+            self.require_history()
         cutoff = 0 if history else chat["allowed_at"]
         # Transport receives a server-side date bound; double-check every returned row.
-        rows = await self.transport.read(chat, cutoff, limit + 1, before_id)
+        if history:
+            rows = await self.transport.read(
+                chat, cutoff, limit + 1, before_id, include_outgoing=True
+            )
+        else:
+            rows = await self.transport.read(chat, cutoff, limit + 1, before_id)
         rows = [
-            row for row in rows if row["date"] >= cutoff and not row.get("outgoing")
+            row
+            for row in rows
+            if row["date"] >= cutoff and (history or not row.get("outgoing"))
         ]
         rows.sort(key=lambda row: row["id"], reverse=True)
         page = rows[:limit]
         return {
             "chat": chat["alias"],
+            "chat_id": chat["chat_id"],
             "messages": page,
             "next_before_id": page[-1]["id"] if len(rows) > limit and page else None,
             "since": cutoff,
             "marks_as_read": False,
-            "meaning_of_new": "Сообщения после разрешения чата; повторный запрос может вернуть те же сообщения.",
+            "meaning_of_new": "Вся доступная история разрешённого чата, входящие и исходящие."
+            if history
+            else "Сообщения после разрешения чата; повторный запрос может вернуть те же сообщения.",
         }

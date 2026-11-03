@@ -2,7 +2,7 @@ import unittest
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from telethon import types
+from telethon import functions, types
 from transport import Transport, input_peer
 
 
@@ -17,6 +17,44 @@ class FakeClient:
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_history_search_query_peer_and_both_directions(self):
+        client = FakeClient(
+            SimpleNamespace(
+                messages=[
+                    types.Message(
+                        id=8,
+                        peer_id=types.PeerUser(123),
+                        date=datetime.fromtimestamp(10, UTC),
+                        message="contract",
+                        out=True,
+                    ),
+                    types.Message(
+                        id=7,
+                        peer_id=types.PeerUser(123),
+                        date=datetime.fromtimestamp(9, UTC),
+                        message="contract",
+                        out=False,
+                    ),
+                    types.Message(
+                        id=6,
+                        peer_id=types.PeerUser(999),
+                        date=datetime.fromtimestamp(8, UTC),
+                        message="not allowed",
+                    ),
+                ]
+            )
+        )
+        chat = {"chat_id": 123, "peer": {"kind": "user", "id": 123, "access_hash": 456}}
+        result = await Transport(client).search(chat, "contract", 10, 9)
+        self.assertEqual([r["id"] for r in result], [8, 7])
+        self.assertTrue(result[0]["outgoing"])
+        self.assertEqual(client.calls[0].q, "contract")
+        self.assertEqual(client.calls[0].peer.user_id, 123)
+        self.assertEqual(client.calls[0].offset_id, 9)
+        client.calls.clear()
+        await Transport(client).read(chat, 0, 10, 9, include_outgoing=True)
+        self.assertIsInstance(client.calls[0], functions.messages.GetHistoryRequest)
+
     async def test_date_bound_and_peer_applied_to_real_request_schema(self):
         messages = [
             types.Message(
